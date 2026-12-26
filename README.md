@@ -1,5 +1,4 @@
-# a basic windows driver (WDM) which retrieves CPU-related information on demand from a user application.
+## a basic windows driver (WDM) which retrieves CPU-related information on demand from a user application.
 
-## main purpose is educational, to help understand how the I/O manager responds to the interactions to devices handled by the driver
-
-## currently in progress.....
+### main purpose is educational, purpose is to explain the basic lifecycle of an IRP in regards to the driver
+### currently in progress.....
