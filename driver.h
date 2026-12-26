@@ -3,7 +3,7 @@
 #include <wdm.h>
 
 DRIVER_INITIALIZE DriverEntry;
-
+//DRIVER_INITIALIZE is also technically, just NTSTATUS, as mentioned in the source file for the driver.
 
 NTSTATUS DrvUnsupported(IN PDEVICE_OBJECT DeviceObject, IN PIRP irpRequest);
 
