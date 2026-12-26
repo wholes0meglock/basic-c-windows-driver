@@ -1,4 +1,6 @@
 #include "driver.h"
+#include "IOCTL.h"
+#include <intrin.h>
 
 NTSTATUS
 DriverEntry(
@@ -32,11 +34,17 @@ DriverEntry(
 
         DriverObject->DriverUnload = DrvUnload;
 
-        DbgPrint("Allocating major functions :D....\n");
+        DbgPrint("Allocated major functions :D....\n");
 
-        IoCreateSymbolicLink(&symbolicLinkName, &deviceName);
+        NTSTATUS symbolicLinkStatus = IoCreateSymbolicLink(&symbolicLinkName, &deviceName);
+
+        if(!NT_SUCCESS(symbolicLinkStatus)){
+            DbgPrint("Symbolic link creation failed. D:");
+            IoDeleteDevice(deviceObject);
+            return symbolicLinkStatus;
+        }
+
         DbgPrint("Symbolic link created.\n");
-
         DbgPrint("Hypervisor driver loaded.\n");
     }
     else{
@@ -59,7 +67,7 @@ NTSTATUS DrvUnsupported(
 
     IoCompleteRequest(irpRequest, IO_NO_INCREMENT);
 
-    return STATUS_SUCCESS;
+    return STATUS_INVALID_DEVICE_REQUEST;
 }
 
 NTSTATUS DrvCreate(
@@ -88,18 +96,139 @@ NTSTATUS DrvDeviceControl(
     //all different variety of IOCTL codes to be addressed here
     //called via IRP_MJ_DEVICE_CONTROL, which is called by the I/O manager whenever a user application calls a DeviceIoControl
     
-    PIO_STACK_LOCATION pioStackLocation = IoGetCurrentIrpStackLocation(irpRequest);
-    switch(pioStackLocation->Parameters.DeviceIoControl.IoControlCode){
-        //TODO: add codes to be used for IOCTL by both the application and the driver
+    NTSTATUS status = STATUS_SUCCESS;
+    ULONG_PTR information = 0;
+
+    PIO_STACK_LOCATION irpStackLocation = IoGetCurrentIrpStackLocation(irpRequest);
+
+    int cpuInfo[4];
+    switch(irpStackLocation->Parameters.DeviceIoControl.IoControlCode){
+        case IOCTL_CPU_GET_BRAND:
+            if(irpStackLocation->Parameters.DeviceIoControl.OutputBufferLength < CPU_BRAND_SIZE){
+                //checking if the user-side's output buffer is smaller than the data to be sent
+                status = STATUS_BUFFER_TOO_SMALL;
+                DbgPrint("Output buffer too small for CPU_BRAND_SIZE. D:");
+                break;
+            }
+            if(irpRequest->AssociatedIrp.SystemBuffer == NULL){
+                //and checking if the kernel-defined buffer is empty (and since, we're defining the methods as buffered)
+                status = STATUS_INVALID_PARAMETER;
+                DbgPrint("Kernel-defined buffer is NULL D:");
+                break;
+            }
+
+            char brandName[49] = {0};
+
+            __cpuid(cpuInfo, 0x80000000);
+            if ((ULONG)cpuInfo[0] < 0x80000004){
+                status = STATUS_NOT_SUPPORTED;
+                break;
+            } 
+            //checking support for extended CPUID above using leaf 0x80000000
+
+            for(int i = 0; i < 3; i++){
+                __cpuid(cpuInfo, 0x80000002 + i); 
+                //the (0x80000002 + i) is the the the CPUID leaf, explained as a query ID to be passed onto the EAX register
+                memcpy(brandName + (i*16), cpuInfo, 16);
+            }
+
+            RtlCopyMemory(irpRequest->AssociatedIrp.SystemBuffer, brandName, CPU_BRAND_SIZE);
+            information = CPU_BRAND_SIZE;
+            break;
+
+        case IOCTL_CPU_GET_SIGNATURE:
+             if(irpStackLocation->Parameters.DeviceIoControl.OutputBufferLength < CPU_SIGNATURE_SIZE){
+                //checking if the user-side's output buffer is smaller than the data to be sent
+                status = STATUS_BUFFER_TOO_SMALL;
+                DbgPrint("Output buffer too small for CPU_SIGNATURE_SIZE. D:");
+                break;
+            }
+            if(irpRequest->AssociatedIrp.SystemBuffer == NULL){
+                //and checking if the kernel-defined buffer is empty (and since, we're defining the methods as buffered)
+                status = STATUS_INVALID_PARAMETER;
+                DbgPrint("Kernel-defined buffer is NULL D:");
+                break;
+            }
+
+            __cpuid(cpuInfo, 1); 
+            ULONG signature = (ULONG)cpuInfo[0];
+
+            RtlCopyMemory(irpRequest->AssociatedIrp.SystemBuffer, &signature, CPU_SIGNATURE_SIZE);
+            
+            information = CPU_SIGNATURE_SIZE;
+            break;
+        
+        case IOCTL_CPU_GET_VENDOR: 
+         if(irpStackLocation->Parameters.DeviceIoControl.OutputBufferLength < CPU_VENDOR_SIZE){
+                //checking if the user-side's output buffer is smaller than the data to be sent
+                status = STATUS_BUFFER_TOO_SMALL;
+                DbgPrint("Output buffer too small for CPU_VENDOR_SIZE. D:");
+                break;
+            }
+            if(irpRequest->AssociatedIrp.SystemBuffer == NULL){
+                //and checking if the kernel-defined buffer is empty (and since, we're defining the methods as buffered)
+                status = STATUS_INVALID_PARAMETER;
+                DbgPrint("Kernel-defined buffer is NULL D:");
+                break;
+            }
+
+            char vendor[13] = {0};
+            __cpuid(cpuInfo, 0);
+
+            memcpy(vendor, &cpuInfo[1], 4); //EBX
+            memcpy(vendor + 4, &cpuInfo[3], 4); //EDX
+            memcpy(vendor + 8, &cpuInfo[2], 4); //ECX
+            
+            RtlCopyMemory(irpRequest->AssociatedIrp.SystemBuffer, vendor, CPU_VENDOR_SIZE);
+            information = CPU_VENDOR_SIZE;
+            break;
+        
+        case IOCTL_CPU_GET_FEATURES:
+         if(irpStackLocation->Parameters.DeviceIoControl.OutputBufferLength < CPU_FEATURES_SIZE){
+                //checking if the user-side's output buffer is smaller than the data to be sent
+                status = STATUS_BUFFER_TOO_SMALL;
+                DbgPrint("Output buffer too small for CPU_VENDOR_SIZE. D:");
+                break;
+            }
+            if(irpRequest->AssociatedIrp.SystemBuffer == NULL){
+                //and checking if the kernel-defined buffer is empty (and since, we're defining the methods as buffered)
+                status = STATUS_INVALID_PARAMETER;
+                DbgPrint("Kernel-defined buffer is NULL D:");
+                break;
+            }
+
+            __cpuid(cpuInfo, 1);
+            CPU_FEATURES features = {0};
+            //SSE3 using ECX at bit 0
+            //VMX using ECX at bit 5
+            //AES-NI using ECX at bit 25
+
+            features.SSE3 = (cpuInfo[2] & (1 << 0)) != 0; 
+            //read LSB
+            
+            features.VMX = (cpuInfo[2] & (1 << 5)) != 0;
+            //read 5th bit left of LSB (6th bit from the "right" :D)
+
+            features.AES_NI = (cpuInfo[2] & (1 << 25)) != 0;
+            //read 25th bit left of LSB
+            
+            RtlCopyMemory(irpRequest->AssociatedIrp.SystemBuffer, &features, CPU_FEATURES_SIZE);
+
+            information = CPU_FEATURES_SIZE;
+            break;
+
+        default:
+            status = STATUS_INVALID_DEVICE_REQUEST;
+            break;
+
     }
 
+    irpRequest->IoStatus.Status = status;
+    irpRequest->IoStatus.Information = information;
 
-    irpRequest->IoStatus.Status = STATUS_SUCCESS;
-    irpRequest->IoStatus.Information = 0;
-    
     IoCompleteRequest(irpRequest, IO_NO_INCREMENT);
 
-    return STATUS_SUCCESS;
+    return status;
 }
 
 NTSTATUS DrvCleanup(
