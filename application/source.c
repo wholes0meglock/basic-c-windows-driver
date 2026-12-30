@@ -2,10 +2,10 @@
 #include <stdio.h>
 
 int main(int argc, char** argv){
-	if(argc > 0 || sizeof(argv) >= sizeof(char)){
-		fprintf(stderr, "Error: Invalid number of arguments. exiting D:");
-		return -1;
-	}
+	if (argc != 1) {
+        fprintf(stderr, "Error: Invalid number of arguments. Exiting D:\n");
+        return -1;
+    }
 
 	printf("Entering application :D\n");
 
